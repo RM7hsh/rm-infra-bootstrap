@@ -39,7 +39,7 @@ frontend k8s_apiserver_fe
 backend k8s_apiserver_be
     mode tcp
     option httpchk
-    http-check send meth GET uri /readyz?exclude=etcd-readiness
+    http-check send meth GET uri /readyz?exclude=etcd&exclude=etcd-readiness
     http-check expect status 200
     balance roundrobin
     timeout check 5s
