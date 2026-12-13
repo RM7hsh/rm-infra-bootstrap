@@ -1,6 +1,6 @@
 ---
 lab_domain: "lab.rm.se"
-apt_cacher_proxy: "http://192.168.77.61:3142"
+apt_cacher_proxy: "http://192.168.77.237:3142"
 
 # Virtual IPs & Core Endpoints
 vip_k8s_api: "192.168.77.232"
@@ -24,6 +24,8 @@ argocd_fqdn: "argocd.lab.rm.se"
 keycloak_fqdn: "auth.lab.rm.se"
 hubble_fqdn: "hubble.lab.rm.se"
 wiki_fqdn: "wiki.lab.rm.se"
+ca_fqdn: "ca.lab.rm.se"
+podinfo_fqdn: "podinfo.lab.rm.se"
 s3_fqdn: "s3.lab.rm.se"
 
 # Pinned Software Versions (Nov 2026)

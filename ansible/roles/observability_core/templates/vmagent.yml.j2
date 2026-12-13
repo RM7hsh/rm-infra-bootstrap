@@ -37,6 +37,11 @@ scrape_configs:
       - targets:
           - "{{ gitea_ip }}:3000"
 
+  - job_name: nora
+    static_configs:
+      - targets:
+          - "{{ nora_ip }}:4000"
+
   - job_name: victoriametrics_stack
     static_configs:
       - targets:
@@ -44,3 +49,20 @@ scrape_configs:
           - "victorialogs:9428"
           - "vmagent:8429"
           - "vmalert:8880"
+
+  - job_name: cadvisor_docker
+    static_configs:
+      - targets:
+          - "{{ obs_ip }}:8088"
+          - "{{ wiki_ip }}:8088"
+          - "{{ nora_ip }}:8088"
+
+  - job_name: monitoring_ops_hosts
+    file_sd_configs:
+      - files:
+          - /etc/vmagent/targets/custom_hosts.json
+
+  - job_name: monitoring_ops_services
+    file_sd_configs:
+      - files:
+          - /etc/vmagent/targets/custom_services.json
