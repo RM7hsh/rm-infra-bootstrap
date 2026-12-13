@@ -1,0 +1,61 @@
+all:
+  vars:
+    ansible_user: user
+    ansible_become: true
+    ansible_ssh_common_args: "-o StrictHostKeyChecking=accept-new"
+  children:
+    edge_lb:
+      hosts:
+        lb-01.lab.rm.se:
+          ansible_host: ${core_vms["lb-01"].ip}
+          keepalived_state: MASTER
+          keepalived_priority: 150
+        lb-02.lab.rm.se:
+          ansible_host: ${core_vms["lb-02"].ip}
+          keepalived_state: BACKUP
+          keepalived_priority: 100
+    core_infra:
+      hosts:
+        core-01.lab.rm.se:
+          ansible_host: ${core_vms["core-01"].ip}
+    nora_cache:
+      hosts:
+        nora-01.lab.rm.se:
+          ansible_host: ${core_vms["nora-01"].ip}
+    gitea_server:
+      hosts:
+        git-01.lab.rm.se:
+          ansible_host: ${core_vms["git-01"].ip}
+    observability:
+      hosts:
+        obs-01.lab.rm.se:
+          ansible_host: ${core_vms["obs-01"].ip}
+    wiki_server:
+      hosts:
+        wiki-01.lab.rm.se:
+          ansible_host: 192.168.77.240
+    k8s_control_plane:
+      hosts:
+%{ for name, vm in k8s_vms ~}
+%{ if startswith(name, "k8s-cp-") ~}
+        ${name}.lab.rm.se:
+          ansible_host: ${vm.ip}
+%{ endif ~}
+%{ endfor ~}
+    k8s_workers:
+      hosts:
+%{ for name, vm in k8s_vms ~}
+%{ if startswith(name, "k8s-w-") ~}
+        ${name}.lab.rm.se:
+          ansible_host: ${vm.ip}
+%{ endif ~}
+%{ endfor ~}
+    k8s_cluster:
+      children:
+        k8s_control_plane: {}
+        k8s_workers: {}
+    dns_legacy:
+      hosts:
+        dns2.rm.se:
+          ansible_host: 192.168.77.7
+          ansible_user: root

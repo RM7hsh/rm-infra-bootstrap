@@ -1,0 +1,133 @@
+---
+- name: Install Docker Engine on wiki-01
+  ansible.builtin.apt:
+    name:
+      - docker.io
+      - docker-compose-v2
+      - jq
+    state: present
+    lock_timeout: 120
+
+- name: Ensure Docker daemon is running
+  ansible.builtin.systemd:
+    name: docker
+    state: started
+    enabled: true
+
+- name: Create Wiki directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - /opt/wiki
+    - /opt/wiki/db
+    - /opt/wiki/config
+    - /opt/wiki/custom-cont-init.d
+    - /opt/wiki/ca-portal
+
+- name: Load BookStack OIDC secret & platform creds on controller
+  ansible.builtin.slurp:
+    src: "{{ item }}"
+  delegate_to: localhost
+  become: false
+  register: wiki_secrets_slurp
+  no_log: true
+  loop:
+    - "{{ playbook_dir }}/../../../secrets/oidc.env"
+    - "{{ playbook_dir }}/../../../secrets/platform_creds.env"
+
+- name: Check if rm-cloud-root-ca.crt is accidentally a directory
+  ansible.builtin.stat:
+    path: /usr/local/share/ca-certificates/rm-cloud-root-ca.crt
+  register: wiki_ca_stat
+
+- name: Remove accidental directory before copying RM Cloud Root CA
+  ansible.builtin.file:
+    path: /usr/local/share/ca-certificates/rm-cloud-root-ca.crt
+    state: absent
+  when: wiki_ca_stat.stat.exists and wiki_ca_stat.stat.isdir
+
+- name: Install RM Cloud Root CA on wiki-01 host
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../../secrets/pki/rm-cloud-root-ca.crt"
+    dest: /usr/local/share/ca-certificates/rm-cloud-root-ca.crt
+    owner: root
+    group: root
+    mode: "0644"
+  register: wiki_ca_copied
+
+- name: Refresh host CA trust store on wiki-01
+  ansible.builtin.command: update-ca-certificates
+  when: wiki_ca_copied.changed
+  changed_when: true
+
+- name: Install CA trust init hook for BookStack container
+  ansible.builtin.template:
+    src: 10-trust-ca.sh.j2
+    dest: /opt/wiki/custom-cont-init.d/10-trust-ca.sh
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Publish Root CA certificate (.crt PEM and .cer DER) into CA onboarding portal
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../../secrets/pki/rm-cloud-root-ca.crt"
+    dest: /opt/wiki/ca-portal/rm-cloud-root-ca.crt
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Convert Root CA certificate to Windows DER (.cer) format
+  ansible.builtin.command:
+    cmd: openssl x509 -in /opt/wiki/ca-portal/rm-cloud-root-ca.crt -outform der -out /opt/wiki/ca-portal/rm-cloud-root-ca.cer
+  changed_when: false
+
+- name: Compute SHA-256 checksums for PEM and DER CA files
+  ansible.builtin.shell: |
+    set -euo pipefail
+    PEM_SHA=$(sha256sum /opt/wiki/ca-portal/rm-cloud-root-ca.crt | awk '{print $1}')
+    DER_SHA=$(sha256sum /opt/wiki/ca-portal/rm-cloud-root-ca.cer | awk '{print $1}')
+    echo "${PEM_SHA}|${DER_SHA}"
+  register: ca_portal_sha
+  changed_when: false
+
+- name: Render CA onboarding portal HTML and OS install scripts
+  vars:
+    ca_sha256: "{{ ca_portal_sha.stdout.split('|')[0] | trim }}"
+    ca_der_sha256: "{{ ca_portal_sha.stdout.split('|')[1] | trim }}"
+  ansible.builtin.template:
+    src: "ca-portal/{{ item.src }}"
+    dest: "/opt/wiki/ca-portal/{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - { src: "index.html.j2", dest: "index.html" }
+    - { src: "install-linux.sh.j2", dest: "install-linux.sh" }
+    - { src: "install-macos.sh.j2", dest: "install-macos.sh" }
+    - { src: "install-windows.ps1.j2", dest: "install-windows.ps1" }
+
+- name: Deploy BookStack docker-compose.yml
+  vars:
+    oidc_raw: "{{ wiki_secrets_slurp.results[0].content | b64decode }}"
+    creds_raw: "{{ wiki_secrets_slurp.results[1].content | b64decode }}"
+    bookstack_oidc_secret: "{{ (oidc_raw | regex_findall('BOOKSTACK_OIDC_SECRET=(.*)') | first) | trim }}"
+    wiki_db_password: "{{ (creds_raw | regex_findall('WIKI_DB_PASSWORD=(.*)') | first) | trim }}"
+    wiki_db_root_password: "{{ (creds_raw | regex_findall('WIKI_DB_ROOT_PASSWORD=(.*)') | first) | trim }}"
+    wiki_app_key: "{{ (creds_raw | regex_findall('WIKI_APP_KEY=(.*)') | first) | trim }}"
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: /opt/wiki/docker-compose.yml
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Start BookStack + MariaDB stack
+  ansible.builtin.command:
+    cmd: docker compose -f /opt/wiki/docker-compose.yml up -d
+  register: wiki_up
+  changed_when: "'Started' in wiki_up.stderr or 'Created' in wiki_up.stderr or 'Recreating' in wiki_up.stderr"
